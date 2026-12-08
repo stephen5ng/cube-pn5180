@@ -1617,7 +1617,8 @@ void setupWiFiConnection() {
   Serial.println(WiFi.macAddress());
 #ifdef AMOLED_BRICK
   // Bricks take their address from DHCP and are not in CUBE_MAC_TABLE; the
-  // roster still finds them by MAC.
+  // roster still finds them by MAC, and each publishes the address it got
+  // (publishBrickAddress).
   Serial.printf("sensor_mode: %s (compiled)\n", sensorModeName(sensor_mode));
   Serial.println("local IP: DHCP");
 #else
@@ -2107,6 +2108,29 @@ void publishPresence(const char* state) {
   mqtt_client.publish(mqtt_topic_presence, payload, true);
 }
 
+#ifdef AMOLED_BRICK
+// A brick is in no compiled table, so the roster learns its MAC from the brick
+// itself: an unassigned one shows it, with the address DHCP gave it, until
+// the roster hands it a slot.
+void showBrickIdentity() {
+  display_manager->clearDebugDisplay();
+  display_manager->displayDebugMessage("NO SLOT");
+  display_manager->displayDebugMessage("MAC");
+  display_manager->displayDebugMessage(mac_nocolons.substring(0, 6).c_str());
+  display_manager->displayDebugMessage(mac_nocolons.substring(6).c_str());
+  display_manager->displayDebugMessage(WiFi.localIP().toString().c_str());
+  Serial.printf("unassigned brick: MAC %s at %s\n", mac_nocolons.c_str(),
+                WiFi.localIP().toString().c_str());
+}
+
+// Retained, so the tools that reach a cube by its compiled octet can find a
+// brick's DHCP address from the broker.
+void publishBrickAddress() {
+  mqtt_client.publish("cube/device/" + mac_nocolons + "/ip",
+                      WiFi.localIP().toString(), true);
+}
+#endif
+
 void applySlot(int slot) {
   slot_resolved = true;
   applied_slot = slot;
@@ -2114,7 +2138,11 @@ void applySlot(int slot) {
   if (slot <= 0) {
     cube_identifier = "";
     mqtt_topic_cube = "";
+#ifdef AMOLED_BRICK
+    showBrickIdentity();
+#else
     display_manager->displayDebugMessage("NO SLOT");
+#endif
     debugSend("unassigned: idle");
     if (!mqtt_topic_device_nfc.isEmpty()) {
       mqtt_client.publish(mqtt_topic_device_nfc, "", true);
@@ -2192,6 +2220,9 @@ static void setHallRev(const String& rev);
 
 void onConnectionEstablished() {
   debugSend("MQTT connected");
+#ifdef AMOLED_BRICK
+  publishBrickAddress();
+#endif
 
   mqtt_topic_assign = String("cube/assign/") + mac_nocolons;
   mqtt_topic_device_nfc = String("cube/device/") + mac_nocolons + "/nfc";
