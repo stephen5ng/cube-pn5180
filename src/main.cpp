@@ -651,6 +651,7 @@ public:
 #ifdef AMOLED_BRICK
     led_display = new AmoledPanel();
     led_display->begin();
+    led_display->setLetterFont(&Roboto_Mono_Bold_78);
 #else
     display_config.clkphase = false;
     display_config.double_buff = true;
