@@ -172,7 +172,8 @@ The v6 PCB has a TPS22975 load switch on GPIO5 that gates 5V to the HUB75 panel.
 - All tests must pass before deployment
 - A MAC the compiled table does not know is fatal by design, not tolerated:
   `getCubeIpOctet()` prints `FATAL: MAC not in cube table` and halts, because
-  a board with no octet has no address to be reached at
+  a board with no octet has no address to be reached at. The `amoled_brick`
+  build is the exception: bricks take a DHCP address and are not in the table
 - A sleeping cube checks in every `sleep_interval_s` seconds (default **20**,
   overridable via `cube/{id}/sleep_interval`), holding the radio up for
   `KEEPALIVE_CHECKIN_WINDOW_MS` each time. That dwell is also the current pulse

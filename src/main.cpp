@@ -1554,6 +1554,7 @@ void setupNfcReader() {
 #endif
 
 // ============= Network Functions =============
+#ifndef AMOLED_BRICK
 uint8_t getCubeIpOctet() {
   String mac_address = WiFi.macAddress();
   const CubeMacEntry* entry = findCubeEntry(mac_address.c_str());
@@ -1566,18 +1567,15 @@ uint8_t getCubeIpOctet() {
   }
   current_rgb_order = entry->rgb_order;
 
-#ifndef AMOLED_BRICK
   configurePins();
-#endif
   Serial.printf("sensor_mode: %s (compiled)\n", sensorModeName(sensor_mode));
-#ifndef AMOLED_BRICK
   initialiseNeighbourSensor();
-#endif
 
   Serial.print("mac_address: ");
   Serial.println(mac_address);
   return entry->ip_octet;
 }
+#endif
 
 void startWiFiConnectionAttempt() {
   Serial.print("Connecting to ");
@@ -1617,6 +1615,12 @@ void serviceWiFiConnection() {
 void setupWiFiConnection() {
   Serial.print("mac address: ");
   Serial.println(WiFi.macAddress());
+#ifdef AMOLED_BRICK
+  // Bricks take their address from DHCP and are not in CUBE_MAC_TABLE; the
+  // roster still finds them by MAC.
+  Serial.printf("sensor_mode: %s (compiled)\n", sensorModeName(sensor_mode));
+  Serial.println("local IP: DHCP");
+#else
   uint8_t ip_octet = getCubeIpOctet();
   Serial.print("ip octet: ");
   Serial.println(ip_octet);
@@ -1629,6 +1633,7 @@ void setupWiFiConnection() {
   if (!WiFi.config(local_IP, gateway, subnet)) {
     Serial.println("STA Failed to configure");
   }
+#endif
 
   startWiFiConnectionAttempt();
   Serial.println("WiFi connection started; setup will continue offline");
@@ -2891,8 +2896,17 @@ void setup() {
   // authoritative assignment arriving later can still move the slot out from
   // under this line.
   char ipDisplay[64];
+#ifdef AMOLED_BRICK
+  // Still joining here, so there is no address yet; it comes with NO SLOT.
+  if (stored.slot > 0) {
+    snprintf(ipDisplay, sizeof(ipDisplay), "c%d dhcp", stored.slot);
+  } else {
+    snprintf(ipDisplay, sizeof(ipDisplay), "c? dhcp");
+  }
+#else
   formatBootIdentity(ipDisplay, sizeof(ipDisplay), stored.slot,
                      WiFi.localIP()[3]);
+#endif
   display_manager->displayDebugMessage(ipDisplay);
 
   debugPrintln(WiFi.macAddress().c_str());
