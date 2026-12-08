@@ -19,7 +19,9 @@
    ~/.platformio/penv/bin/platformio run -e v6
    ```
    Environments are `v6`, `v6_with_hall_analog`, `v6_battery`, `v8` (hall +
-   battery sense, for the v8.0 board) and `native` —
+   battery sense, for the v8.0 board), `amoled_brick` (the robot gantry's
+   display-only Waveshare ESP32-S3-Touch-AMOLED-2.16; see `AMOLED_BRICK` in
+   `src/main.cpp` and `src/amoled_panel.cpp`) and `native` —
    there is no `esp32dev` environment (`esp32dev` is the *board*, set inside
    `[env:v6]`). `v6` is what the Pi builds for production and the default for
    a bare `pio run`. The v1 socket board is retired and its environment and
