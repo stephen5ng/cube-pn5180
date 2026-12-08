@@ -1529,9 +1529,9 @@ void test_a_physical_row_reconstructs_in_the_order_it_was_laid_out() {
 // delete once it does not, so a hall-era edge cannot outlive the cable.
 void test_a_right_facing_cube_clears_its_own_topic() {
     TEST_ASSERT_TRUE(HallEdgeCleanup::ClearOwnStanding ==
-                     hallEdgeCleanupOnConnect(12, true));
+                     hallEdgeCleanupOnConnect(12, SENSOR_MODE_MAGNETS));
     TEST_ASSERT_TRUE(HallEdgeCleanup::ClearOwnRetire ==
-                     hallEdgeCleanupOnConnect(12, false));
+                     hallEdgeCleanupOnConnect(12, SENSOR_MODE_NFC));
 }
 
 // The cable-swap case, and the reason the left-facing branch cannot sit inside
@@ -1542,16 +1542,33 @@ void test_a_right_facing_cube_clears_its_own_topic() {
 // that one. It has to watch for records naming itself in BOTH modes.
 void test_a_left_facing_cube_watches_for_self_claims_in_either_mode() {
     TEST_ASSERT_TRUE(HallEdgeCleanup::WatchSelfClaims ==
-                     hallEdgeCleanupOnConnect(3, true));   // hall board fitted
+                     hallEdgeCleanupOnConnect(3, SENSOR_MODE_MAGNETS));   // hall board fitted
     TEST_ASSERT_TRUE(HallEdgeCleanup::WatchSelfClaims ==
-                     hallEdgeCleanupOnConnect(3, false));  // swapped to NFC
+                     hallEdgeCleanupOnConnect(3, SENSOR_MODE_NFC));  // swapped to NFC
 }
 
 void test_a_cube_with_no_group_has_nothing_to_retire() {
-    TEST_ASSERT_TRUE(HallEdgeCleanup::None == hallEdgeCleanupOnConnect(-1, true));
-    TEST_ASSERT_TRUE(HallEdgeCleanup::None == hallEdgeCleanupOnConnect(0, false));
-    TEST_ASSERT_TRUE(HallEdgeCleanup::None == hallEdgeCleanupOnConnect(7, true));
-    TEST_ASSERT_TRUE(HallEdgeCleanup::None == hallEdgeCleanupOnConnect(17, false));
+    TEST_ASSERT_TRUE(HallEdgeCleanup::None == hallEdgeCleanupOnConnect(-1, SENSOR_MODE_MAGNETS));
+    TEST_ASSERT_TRUE(HallEdgeCleanup::None == hallEdgeCleanupOnConnect(0, SENSOR_MODE_NFC));
+    TEST_ASSERT_TRUE(HallEdgeCleanup::None == hallEdgeCleanupOnConnect(7, SENSOR_MODE_MAGNETS));
+    TEST_ASSERT_TRUE(HallEdgeCleanup::None == hallEdgeCleanupOnConnect(17, SENSOR_MODE_NFC));
+}
+
+// A brick's edges are the robot's to write. A right-facing slot would otherwise
+// delete its own record on every reconnect and a left-facing one would retire
+// records naming it, so the robot's retained edges would vanish under it.
+void test_a_board_with_no_sensor_leaves_cube_right_alone() {
+    const int slots[] = {-1, 0, 1, 3, 6, 11, 12, 16};
+    for (int slot : slots) {
+        TEST_ASSERT_TRUE(HallEdgeCleanup::None ==
+                         hallEdgeCleanupOnConnect(slot, SENSOR_MODE_NONE));
+    }
+}
+
+void test_sensor_mode_names() {
+    TEST_ASSERT_EQUAL_STRING("nfc", sensorModeName(SENSOR_MODE_NFC));
+    TEST_ASSERT_EQUAL_STRING("magnets", sensorModeName(SENSOR_MODE_MAGNETS));
+    TEST_ASSERT_EQUAL_STRING("none", sensorModeName(SENSOR_MODE_NONE));
 }
 
 int main(void) {
@@ -1707,6 +1724,8 @@ int main(void) {
     RUN_TEST(test_a_right_facing_cube_clears_its_own_topic);
     RUN_TEST(test_a_left_facing_cube_watches_for_self_claims_in_either_mode);
     RUN_TEST(test_a_cube_with_no_group_has_nothing_to_retire);
+    RUN_TEST(test_a_board_with_no_sensor_leaves_cube_right_alone);
+    RUN_TEST(test_sensor_mode_names);
 
     return UNITY_END();
 }

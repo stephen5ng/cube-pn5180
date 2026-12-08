@@ -3,6 +3,8 @@
 #include <math.h>
 #include <stdint.h>
 
+#include "sensor_mode.h"
+
 // Presence detection for the DRV5055 analog hall sensor. No Arduino dependencies, so it
 // unit-tests natively.
 //
@@ -185,6 +187,10 @@ inline HallEdgeAssertion hallEdgeAssertion(int own_slot, uint8_t neighbor_id) {
 // whole point. A cube replugged with an NFC reader stops writing cube/right
 // entirely, so its last hall-era assertion -- sitting on its old neighbour's
 // topic -- is exactly the record nothing else will ever overwrite.
+//
+// A board with no sensor at all touches nothing. Its edges are written by
+// whatever does the sensing for it, and retiring them on every reconnect would
+// delete live records that writer republishes only on change.
 enum class HallEdgeCleanup {
   None,              // no slot or no group: nothing to assert, nothing to retire
   ClearOwnStanding,  // own subject, hall board fitted: the standing "no neighbour"
@@ -193,11 +199,12 @@ enum class HallEdgeCleanup {
 };
 
 inline HallEdgeCleanup hallEdgeCleanupOnConnect(int own_slot,
-                                                bool sensing_magnets) {
+                                                SensorMode mode) {
+  if (mode == SENSOR_MODE_NONE) return HallEdgeCleanup::None;
   switch (hallSensorSideForSlot(own_slot)) {
     case HallSensorSide::Right:
-      return sensing_magnets ? HallEdgeCleanup::ClearOwnStanding
-                             : HallEdgeCleanup::ClearOwnRetire;
+      return mode == SENSOR_MODE_MAGNETS ? HallEdgeCleanup::ClearOwnStanding
+                                         : HallEdgeCleanup::ClearOwnRetire;
     case HallSensorSide::Left:
       return HallEdgeCleanup::WatchSelfClaims;
     case HallSensorSide::None:

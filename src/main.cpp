@@ -1509,8 +1509,7 @@ uint8_t getCubeIpOctet() {
   current_rgb_order = entry->rgb_order;
 
   configurePins();
-  Serial.printf("sensor_mode: %s (compiled)\n",
-                sensorModeIsMagnets() ? "magnets" : "nfc");
+  Serial.printf("sensor_mode: %s (compiled)\n", sensorModeName(sensor_mode));
   initialiseNeighbourSensor();
 
   Serial.print("mac_address: ");
@@ -1922,7 +1921,7 @@ void subscribeSlotTopics() {
   // A cube waking from sleep still needs to report its mode, so this sits
   // outside the is_first_boot guard above.
   mqtt_client.publish(mqtt_topic_cube + "/sensor_mode",
-                      sensorModeIsMagnets() ? "magnets" : "nfc", true);
+                      sensorModeName(sensor_mode), true);
 
 #ifdef BATTERY_SENSE
   sampleBattery(BATTERY_READING_UNDER_LOAD);
@@ -1964,7 +1963,7 @@ void subscribeSlotTopics() {
   // Retiring a stale cube/right record: see hallEdgeCleanupOnConnect for who
   // is allowed to clear which topic, and why the left-facing case ignores the
   // sensor mode.
-  switch (hallEdgeCleanupOnConnect(applied_slot, sensorModeIsMagnets())) {
+  switch (hallEdgeCleanupOnConnect(applied_slot, sensor_mode)) {
     case HallEdgeCleanup::ClearOwnStanding:
       mqtt_client.publish(mqtt_topic_cube_right, "-", true);
       strncpy(last_right_published, "-", sizeof(last_right_published) - 1);
