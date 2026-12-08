@@ -127,7 +127,15 @@ void initialiseNeighbourSensor() {
 // A message of more than one glyph -- "GAME OVER" -- in the built-in font.
 #define MESSAGE_TEXT_SIZE 2
 #define MESSAGE_LINES_MAX 4
+#ifdef AMOLED_BRICK
+// Half the CO5300's range, the level Waveshare's own examples use. A brick
+// shows one static letter for minutes at a time, and a full-brightness AMOLED
+// burns that in; cube/brightness still sets it like any cube's.
+#define BRICK_BRIGHTNESS 128
+#define BRIGHTNESS BRICK_BRIGHTNESS
+#else
 #define BRIGHTNESS 255
+#endif
 #define HIGHLIGHT_TIME_MS 2000
 #define PRINT_DEBUG true
 
