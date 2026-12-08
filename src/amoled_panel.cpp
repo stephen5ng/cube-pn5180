@@ -21,10 +21,12 @@ static const int8_t LCD_SDIO3 = 7;
 static const int8_t LCD_RESET = 39;
 
 // Scan direction Waveshare's examples write straight after begin(), replacing
-// the driver's rotation-0 default. Which way up this leaves the picture on an
-// upright brick is unverified.
+// the driver's rotation-0 default.
 static const uint8_t CO5300_MADCTL = 0x36;
 static const uint8_t WAVESHARE_MADCTL = 0xA0;
+// The picture turns this many quarter turns clockwise from where 0xA0 puts
+// it, on top of the cube's own slot rotation, to stand upright on a brick.
+static const uint8_t BRICK_QUARTER_TURNS_CW = 1;
 
 static Arduino_DataBus* bus = nullptr;
 static Arduino_CO5300* panel = nullptr;
@@ -74,7 +76,7 @@ void AmoledPanel::setBrightness(uint8_t brightness) {
 
 void AmoledPanel::flipDMABuffer() {
   if (panel == nullptr) return;
-  const uint8_t turns = getRotation() & 3;
+  const uint8_t turns = (getRotation() + BRICK_QUARTER_TURNS_CW) & 3;
   const size_t band_bytes = BRICK_BAND_PIXELS * sizeof(uint16_t);
   for (int32_t row = 0; row < BRICK_PX; row += BRICK_BAND_ROWS) {
     brickGatherBand(frame_, turns, row, band);
