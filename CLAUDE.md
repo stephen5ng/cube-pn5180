@@ -19,7 +19,9 @@
    ~/.platformio/penv/bin/platformio run -e v6
    ```
    Environments are `v6`, `v6_with_hall_analog`, `v6_battery`, `v8` (hall +
-   battery sense, for the v8.0 board) and `native` —
+   battery sense, for the v8.0 board), `amoled_brick` (the robot gantry's
+   display-only Waveshare ESP32-S3-Touch-AMOLED-2.16; see `AMOLED_BRICK` in
+   `src/main.cpp` and `src/amoled_panel.cpp`) and `native` —
    there is no `esp32dev` environment (`esp32dev` is the *board*, set inside
    `[env:v6]`). `v6` is what the Pi builds for production and the default for
    a bare `pio run`. The v1 socket board is retired and its environment and
@@ -170,7 +172,9 @@ The v6 PCB has a TPS22975 load switch on GPIO5 that gates 5V to the HUB75 panel.
 - All tests must pass before deployment
 - A MAC the compiled table does not know is fatal by design, not tolerated:
   `getCubeIpOctet()` prints `FATAL: MAC not in cube table` and halts, because
-  a board with no octet has no address to be reached at
+  a board with no octet has no address to be reached at. The `amoled_brick`
+  build is the exception: bricks take a DHCP address, are not in the table,
+  and publish the address they got to retained `cube/device/{MAC}/ip`
 - A sleeping cube checks in every `sleep_interval_s` seconds (default **20**,
   overridable via `cube/{id}/sleep_interval`), holding the radio up for
   `KEEPALIVE_CHECKIN_WINDOW_MS` each time. That dwell is also the current pulse

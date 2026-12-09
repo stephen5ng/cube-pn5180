@@ -10,9 +10,13 @@
 #include "name_entry_display.h"
 #include <Arduino.h>
 #include <Adafruit_GFX.h>
+#ifdef AMOLED_BRICK
+#include "amoled_panel.h"
+#else
 #include <ESP32-HUB75-MatrixPanel-I2S-DMA.h>
-#include <EspMQTTClient.h>
 #include <PN5180ISO15693.h>
+#endif
+#include <EspMQTTClient.h>
 #include <SPI.h>
 #include <WiFi.h>
 #include <WiFiUdp.h>
@@ -22,6 +26,15 @@
 #include "driver/rtc_io.h"
 
 // ============= Configuration =============
+// AMOLED_BRICK builds the robot's display-only brick: a Waveshare
+// ESP32-S3-Touch-AMOLED-2.16 with no neighbour sensor, no HUB75 panel and no
+// panel power switch. Its GPIO5, GPIO36 and GPIO39 are display and flash lines,
+// so nothing that drives the cube board's pins may be built into it.
+#if defined(AMOLED_BRICK) && (defined(HALL_SENSOR_ANALOG) || defined(BATTERY_SENSE))
+#error "AMOLED_BRICK has no hall board or battery divider; those pins drive its display"
+#endif
+
+#ifndef AMOLED_BRICK
 // Hardware pins (v6 board and later): MISO=34, PN5180_BUSY=35, A_PIN=19,
 // GPIO5=TPS22975 power switch. The v1 socket board is retired.
 // Pin definitions (set by configurePins)
@@ -31,12 +44,17 @@ static int pn5180_busy_pin = 0; // Will be set by configurePins()
 // Forward declarations
 extern PN5180ISO15693* nfc_reader;
 void initializeNfcReader();
+
+#endif
+
 void publishPresence(const char* state);
 
 // Which neighbour sensor this board carries, fixed when it is flashed. The
 // hall board supplies the ID sensors and the presence tap together, so the
 // flag that enables presence selects the magnet neighbour path.
-#ifdef HALL_SENSOR_ANALOG
+#if defined(AMOLED_BRICK)
+static constexpr SensorMode sensor_mode = SENSOR_MODE_NONE;
+#elif defined(HALL_SENSOR_ANALOG)
 static constexpr SensorMode sensor_mode = SENSOR_MODE_MAGNETS;
 #else
 static constexpr SensorMode sensor_mode = SENSOR_MODE_NFC;
@@ -44,6 +62,7 @@ static constexpr SensorMode sensor_mode = SENSOR_MODE_NFC;
 
 static bool sensorModeIsMagnets() { return sensor_mode == SENSOR_MODE_MAGNETS; }
 
+#ifndef AMOLED_BRICK
 // Function to configure pins
 void configurePins() {
   miso_pin = 34;
@@ -59,6 +78,7 @@ void initialiseNeighbourSensor() {
     initializeNfcReader();
   }
 }
+#endif
 
 // Display Configuration
 #define BLACK    0x0000
@@ -107,7 +127,15 @@ void initialiseNeighbourSensor() {
 // A message of more than one glyph -- "GAME OVER" -- in the built-in font.
 #define MESSAGE_TEXT_SIZE 2
 #define MESSAGE_LINES_MAX 4
+#ifdef AMOLED_BRICK
+// Half the CO5300's range, the level Waveshare's own examples use. A brick
+// shows one static letter for minutes at a time, and a full-brightness AMOLED
+// burns that in; cube/brightness still sets it like any cube's.
+#define BRICK_BRIGHTNESS 128
+#define BRIGHTNESS BRICK_BRIGHTNESS
+#else
 #define BRIGHTNESS 255
+#endif
 #define HIGHLIGHT_TIME_MS 2000
 #define PRINT_DEBUG true
 
@@ -148,7 +176,9 @@ void initialiseNeighbourSensor() {
 // slow; the common case ends at KEEPALIVE_CHECKIN_WINDOW_MS above.
 #define KEEPALIVE_FLAG_READ_TIMEOUT_MS  3000UL
 #define POWER_RAIL_SETTLE_MS  50  /* Let the HUB75 5V rail come up before I2S DMA drives the panel */
+#ifndef AMOLED_BRICK  /* the brick's GPIO5 is QSPI data line 1 */
 #define POWER_SWITCH_PIN GPIO_NUM_5  /* GPIO5 controls TPS22975 HUB75 power switch */
+#endif
 // Board generation reported as fw= in the diag reply. Builds for a later board
 // (env:v8) override it; the v6 feature variants share the v6 board.
 #ifndef FW_BOARD
@@ -292,6 +322,7 @@ RTC_DATA_ATTR unsigned long last_activity_time = 0;
 
 // ============= Global Variables =============
 
+#ifndef AMOLED_BRICK
 // HUB75 Display Configuration
 HUB75_I2S_CFG::i2s_pins display_pins = {
   0,  //R1_PIN,
@@ -321,7 +352,6 @@ HUB75_I2S_CFG display_config(
 );
 
 // Hardware Objects
-// MatrixPanel_I2S_DMA *led_display;
 PN5180ISO15693* nfc_reader = nullptr;  // Will be initialized after cube ID is determined
 
 // Message Objects
@@ -339,6 +369,7 @@ struct NfcWorkerResult {
 
 QueueHandle_t nfc_result_queue = nullptr;
 TaskHandle_t nfc_worker_handle = nullptr;
+#endif
 
 // Track first boot vs wake from sleep
 static bool is_first_boot = true;
@@ -456,6 +487,9 @@ int nfc_reset_count = 0;
 // GPIO_MODE_OUTPUT on the pins shutdownForSleep() tri-stated).
 //
 // dma_bus is protected, so reaching it is what this subclass is for.
+#ifdef AMOLED_BRICK
+using CubePanel = AmoledPanel;
+#else
 class RestartableMatrixPanel : public MatrixPanel_I2S_DMA {
 public:
   explicit RestartableMatrixPanel(const HUB75_I2S_CFG& cfg)
@@ -466,10 +500,12 @@ public:
     dma_bus.dma_transfer_start();
   }
 };
+using CubePanel = RestartableMatrixPanel;
+#endif
 
 class DisplayManager {
 private:
-  RestartableMatrixPanel* led_display;
+  CubePanel* led_display;
   uint8_t debug_line;
   unsigned long animation_start_time;
   long highlight_end_time;
@@ -620,6 +656,11 @@ public:
   }
 
   void setupDisplay() {
+#ifdef AMOLED_BRICK
+    led_display = new AmoledPanel();
+    led_display->begin();
+    led_display->setLetterFont(&Roboto_Mono_Bold_78);
+#else
     display_config.clkphase = false;
     display_config.double_buff = true;
     
@@ -632,6 +673,7 @@ public:
     display_config.gpio.b2 = rgb[5];
     led_display = new RestartableMatrixPanel(display_config);
     led_display->begin();
+#endif
     led_display->setBrightness(saved_brightness);  // Use saved brightness (persistent across sleep)
     led_display->setRotation(rotation);
     led_display->setTextWrap(true);
@@ -1265,9 +1307,16 @@ public:
   }
 
   void powerDownPanel() {
+#ifdef AMOLED_BRICK
+    // A black AMOLED frame lights no pixels, and the CO5300 takes ~240ms to
+    // wake, which the next letter's landing would lose. A blank brick stays
+    // awake; it sleeps only with the chip (enterSleepMode).
+    return;
+#else
     if (!panel_powered) return;
     shutdownForSleep();   // stops DMA, tri-states the pins, clears the flag
     digitalWrite(POWER_SWITCH_PIN, LOW);
+#endif
   }
 
   // Drive the control lines to their inactive levels. shutdownForSleep()
@@ -1280,6 +1329,7 @@ public:
   // problem: there is no way to hold OE inactive on a powered panel through a
   // pin that is not being driven. The back-feed window this opens is the
   // microseconds until the next line, against the 50ms float window it closes.
+#ifndef AMOLED_BRICK
   void holdPanelQuiescent() {
     pinMode(display_config.gpio.oe, OUTPUT);
     digitalWrite(display_config.gpio.oe, HIGH);   // outputs disabled
@@ -1296,13 +1346,17 @@ public:
     }
   }
 
+#endif
+
   void powerUpPanel() {
     if (panel_powered) return;
+#ifndef AMOLED_BRICK
     holdPanelQuiescent();
     digitalWrite(POWER_SWITCH_PIN, HIGH);
     // The rail has to be up before I2S DMA drives the panel -- the same
     // settle the wake path takes.
     delay(POWER_RAIL_SETTLE_MS);
+#endif
     led_display->restartDMAoutput();
     // Re-applied because they are panel state, not driver state: the chip lost
     // them with the rail.
@@ -1314,6 +1368,7 @@ public:
   void shutdownForSleep() {
     if (!panel_powered) return;   // already down; stopping twice is not a no-op
     led_display->stopDMAoutput();
+#ifndef AMOLED_BRICK
     const int hub75_pins[] = {
       display_config.gpio.r1, display_config.gpio.g1, display_config.gpio.b1,
       display_config.gpio.r2, display_config.gpio.g2, display_config.gpio.b2,
@@ -1324,6 +1379,7 @@ public:
     for (int pin : hub75_pins) {
       pinMode(pin, INPUT);
     }
+#endif
     // The DMA engine is stopped and the pins are tri-stated, so the panel is
     // no longer live whether or not the caller also drops the rail. Set here
     // rather than in powerDownPanel so the sleep path -- which calls this
@@ -1457,6 +1513,7 @@ SectionTiming section_timing_accum = {0, 0, 0, 0};
 int section_timing_count = 0;
 
 // ============= Hardware Setup Functions =============
+#ifndef AMOLED_BRICK
 void initializeNfcReader() {
   // Validate pins are configured
   if (pn5180_busy_pin == 0) {
@@ -1494,8 +1551,10 @@ void setupNfcReader() {
   Serial.println(F("Enabling RF field..."));
   nfc_reader->setupRF();
 }
+#endif
 
 // ============= Network Functions =============
+#ifndef AMOLED_BRICK
 uint8_t getCubeIpOctet() {
   String mac_address = WiFi.macAddress();
   const CubeMacEntry* entry = findCubeEntry(mac_address.c_str());
@@ -1509,14 +1568,14 @@ uint8_t getCubeIpOctet() {
   current_rgb_order = entry->rgb_order;
 
   configurePins();
-  Serial.printf("sensor_mode: %s (compiled)\n",
-                sensorModeIsMagnets() ? "magnets" : "nfc");
+  Serial.printf("sensor_mode: %s (compiled)\n", sensorModeName(sensor_mode));
   initialiseNeighbourSensor();
 
   Serial.print("mac_address: ");
   Serial.println(mac_address);
   return entry->ip_octet;
 }
+#endif
 
 void startWiFiConnectionAttempt() {
   Serial.print("Connecting to ");
@@ -1556,6 +1615,13 @@ void serviceWiFiConnection() {
 void setupWiFiConnection() {
   Serial.print("mac address: ");
   Serial.println(WiFi.macAddress());
+#ifdef AMOLED_BRICK
+  // Bricks take their address from DHCP and are not in CUBE_MAC_TABLE; the
+  // roster still finds them by MAC, and each publishes the address it got
+  // (publishBrickAddress).
+  Serial.printf("sensor_mode: %s (compiled)\n", sensorModeName(sensor_mode));
+  Serial.println("local IP: DHCP");
+#else
   uint8_t ip_octet = getCubeIpOctet();
   Serial.print("ip octet: ");
   Serial.println(ip_octet);
@@ -1568,6 +1634,7 @@ void setupWiFiConnection() {
   if (!WiFi.config(local_IP, gateway, subnet)) {
     Serial.println("STA Failed to configure");
   }
+#endif
 
   startWiFiConnectionAttempt();
   Serial.println("WiFi connection started; setup will continue offline");
@@ -1594,6 +1661,7 @@ void handleResetCommand(const String& message) {
     return;
   }
   debugPrintln("resetting due to /reset");
+#ifndef AMOLED_BRICK
   if (nfc_worker_handle != nullptr) {
     xTaskNotifyGive(nfc_worker_handle);
     return;
@@ -1602,6 +1670,7 @@ void handleResetCommand(const String& message) {
     nfc_reader->reset();
     nfc_reader->setupRF();
   }
+#endif
 }
 
 void publishAutoSleepFlag() {
@@ -1649,9 +1718,11 @@ void enterSleepMode() {
   if (display_manager != nullptr) {
     display_manager->shutdownForSleep();
   }
+#ifndef AMOLED_BRICK
   digitalWrite(POWER_SWITCH_PIN, LOW);
   gpio_hold_en(POWER_SWITCH_PIN);
   gpio_deep_sleep_hold_en();
+#endif
 
   // Read current pin state and store it in RTC memory
   pin0_state_at_sleep = digitalRead(SLEEP_PIN);
@@ -1855,6 +1926,15 @@ void handleSleepNowCommand(const String& /*message*/) {
 }
 
 void handlePowerTestCommand(const String& message) {
+#ifdef AMOLED_BRICK
+  if (message == "0") {
+    display_manager->shutdownForSleep();
+    debugSend("AMOLED asleep");
+  } else {
+    display_manager->powerUpPanel();
+    debugSend("AMOLED awake");
+  }
+#else
   if (message == "0") {
     display_manager->shutdownForSleep();
     digitalWrite(POWER_SWITCH_PIN, LOW);
@@ -1863,6 +1943,7 @@ void handlePowerTestCommand(const String& message) {
     digitalWrite(POWER_SWITCH_PIN, HIGH);
     debugSend("GPIO5 HIGH - reboot to restore display");
   }
+#endif
 }
 
 void handleSleepIntervalCommand(const String& message) {
@@ -1922,7 +2003,7 @@ void subscribeSlotTopics() {
   // A cube waking from sleep still needs to report its mode, so this sits
   // outside the is_first_boot guard above.
   mqtt_client.publish(mqtt_topic_cube + "/sensor_mode",
-                      sensorModeIsMagnets() ? "magnets" : "nfc", true);
+                      sensorModeName(sensor_mode), true);
 
 #ifdef BATTERY_SENSE
   sampleBattery(BATTERY_READING_UNDER_LOAD);
@@ -1933,7 +2014,7 @@ void subscribeSlotTopics() {
   // the record would be applied as a live neighbour for a cube that no longer
   // has a reader. An empty payload is how a cleared observation is already
   // expressed, so publishing one retires the record.
-  if (sensorModeIsMagnets() && !mqtt_topic_device_nfc.isEmpty()) {
+  if (sensor_mode != SENSOR_MODE_NFC && !mqtt_topic_device_nfc.isEmpty()) {
     mqtt_client.publish(mqtt_topic_device_nfc, "", true);
   }
 
@@ -1964,7 +2045,7 @@ void subscribeSlotTopics() {
   // Retiring a stale cube/right record: see hallEdgeCleanupOnConnect for who
   // is allowed to clear which topic, and why the left-facing case ignores the
   // sensor mode.
-  switch (hallEdgeCleanupOnConnect(applied_slot, sensorModeIsMagnets())) {
+  switch (hallEdgeCleanupOnConnect(applied_slot, sensor_mode)) {
     case HallEdgeCleanup::ClearOwnStanding:
       mqtt_client.publish(mqtt_topic_cube_right, "-", true);
       strncpy(last_right_published, "-", sizeof(last_right_published) - 1);
@@ -2027,6 +2108,29 @@ void publishPresence(const char* state) {
   mqtt_client.publish(mqtt_topic_presence, payload, true);
 }
 
+#ifdef AMOLED_BRICK
+// A brick is in no compiled table, so the roster learns its MAC from the brick
+// itself: an unassigned one shows it, with the address DHCP gave it, until
+// the roster hands it a slot.
+void showBrickIdentity() {
+  display_manager->clearDebugDisplay();
+  display_manager->displayDebugMessage("NO SLOT");
+  display_manager->displayDebugMessage("MAC");
+  display_manager->displayDebugMessage(mac_nocolons.substring(0, 6).c_str());
+  display_manager->displayDebugMessage(mac_nocolons.substring(6).c_str());
+  display_manager->displayDebugMessage(WiFi.localIP().toString().c_str());
+  Serial.printf("unassigned brick: MAC %s at %s\n", mac_nocolons.c_str(),
+                WiFi.localIP().toString().c_str());
+}
+
+// Retained, so the tools that reach a cube by its compiled octet can find a
+// brick's DHCP address from the broker.
+void publishBrickAddress() {
+  mqtt_client.publish("cube/device/" + mac_nocolons + "/ip",
+                      WiFi.localIP().toString(), true);
+}
+#endif
+
 void applySlot(int slot) {
   slot_resolved = true;
   applied_slot = slot;
@@ -2034,7 +2138,11 @@ void applySlot(int slot) {
   if (slot <= 0) {
     cube_identifier = "";
     mqtt_topic_cube = "";
+#ifdef AMOLED_BRICK
+    showBrickIdentity();
+#else
     display_manager->displayDebugMessage("NO SLOT");
+#endif
     debugSend("unassigned: idle");
     if (!mqtt_topic_device_nfc.isEmpty()) {
       mqtt_client.publish(mqtt_topic_device_nfc, "", true);
@@ -2104,12 +2212,17 @@ void handleLivenessRequest(const String& nonce) {
   mqtt_client.publish(mqtt_topic_liveness_response, payload, false);
 }
 
+#ifndef AMOLED_BRICK
 // Defined with the hall code below, which needs the tracker and its config.
 static void recalibratePresence();
 static void setHallRev(const String& rev);
+#endif
 
 void onConnectionEstablished() {
   debugSend("MQTT connected");
+#ifdef AMOLED_BRICK
+  publishBrickAddress();
+#endif
 
   mqtt_topic_assign = String("cube/assign/") + mac_nocolons;
   mqtt_topic_device_nfc = String("cube/device/") + mac_nocolons + "/nfc";
@@ -2135,6 +2248,7 @@ void onConnectionEstablished() {
   // No resetActivityTimer: this arrives every row of every fall, and would
   // keep an idle seat's cubes awake for the whole game.
   mqtt_client.subscribe(String(MQTT_TOPIC_PREFIX_CUBE) + "curtain", [](const String& msg) { display_manager->handleCurtainCommand(msg); });
+#ifndef AMOLED_BRICK
   mqtt_client.subscribe("cube/device/" + mac_nocolons + "/recalibrate",
                         [](const String&) { recalibratePresence(); });
   // Which hall board is plugged in, as "a2" (v2.3+) or "a4" (v2.2). A swap
@@ -2142,6 +2256,7 @@ void onConnectionEstablished() {
   // still valid; the thresholds around it are what move.
   mqtt_client.subscribe("cube/device/" + mac_nocolons + "/hall_rev",
                         [](const String& msg) { setHallRev(msg); });
+#endif
   mqtt_client.subscribe("cube/resend", [](const String&) {
     // Re-announce what we see now. Publish-on-change alone would leave a
     // cleared record unrestored until the neighbor physically moved.
@@ -2166,6 +2281,7 @@ void onConnectionEstablished() {
 
 // ============= System Functions =============
 // ============= Hall Neighbor Functions =============
+#ifndef AMOLED_BRICK
 static HallPresenceTracker hall_presence;
 // Last values the poll saw, for the diag response. A neighbour that is present
 // but unreported can mean a missing magnet, a sensor reading nothing, or a
@@ -2443,6 +2559,8 @@ bool startNfcWorker() {
   return true;
 }
 
+#endif
+
 void setupUDP() {
   udp.begin(UDP_PORT);
   Serial.printf("UDP server listening on port %d\n", UDP_PORT);
@@ -2536,17 +2654,24 @@ void handleUDP() {
         unsigned long avg_letter_interval = letter_interval_count > 0 ? letter_interval_accum / letter_interval_count : 0;
 
         const char* fw_board = FW_BOARD;
-        snprintf(diagStr, sizeof(diagStr),
-          "%s|fw=%s|mac=%s|loop=%lu|mqtt=%lu|disp=%lu|udp=%lu|nfc=%lu|nfc_max=%lu|nfc_resets=%d|letter_avg=%lu|letter_max=%lu|letter_n=%d|rssi=%d|samples=%d|uptime_ms=%lu"
-          "|hall_mask=%02X|hall_raw=%d|hall_filt=%d|hall_base=%d"
-          "|hall_delta=%d|hall_on=%d|hall_active=%d|hall_primed=%d|hall_gain=%d",
+        const int diag_len = snprintf(diagStr, sizeof(diagStr),
+          "%s|fw=%s|mac=%s|loop=%lu|mqtt=%lu|disp=%lu|udp=%lu|nfc=%lu|nfc_max=%lu|nfc_resets=%d|letter_avg=%lu|letter_max=%lu|letter_n=%d|rssi=%d|samples=%d|uptime_ms=%lu",
           cube_identifier.c_str(), fw_board, WiFi.macAddress().c_str(), avg_total, avg_mqtt, avg_display, avg_udp, avg_nfc,
           nfc_read_max_us, nfc_reset_count, avg_letter_interval, max_letter_interval, letter_interval_count,
-          WiFi.RSSI(), section_timing_count, millis(),
-          last_hall_id_mask, last_hall_presence_raw, hall_presence.filtered(),
-          hall_presence.baseline(), hall_presence.delta(),
-          hall_presence.onDelta(), hall_presence.active(),
-          hall_presence.primed(), hall_gain);
+          WiFi.RSSI(), section_timing_count, millis());
+#ifndef AMOLED_BRICK
+        if (diag_len > 0 && diag_len < (int)sizeof(diagStr)) {
+          snprintf(diagStr + diag_len, sizeof(diagStr) - diag_len,
+            "|hall_mask=%02X|hall_raw=%d|hall_filt=%d|hall_base=%d"
+            "|hall_delta=%d|hall_on=%d|hall_active=%d|hall_primed=%d|hall_gain=%d",
+            last_hall_id_mask, last_hall_presence_raw, hall_presence.filtered(),
+            hall_presence.baseline(), hall_presence.delta(),
+            hall_presence.onDelta(), hall_presence.active(),
+            hall_presence.primed(), hall_gain);
+        }
+#else
+        (void)diag_len;
+#endif
 
         udp.beginPacket(udp.remoteIP(), udp.remotePort());
         udp.write((const uint8_t*)diagStr, strlen(diagStr));
@@ -2668,9 +2793,11 @@ void setup() {
   // TPS22975 (and HUB75 panel) off so the wake draws only WiFi current; the
   // panel is powered later, in the full-wake path, once we commit to waking.
   gpio_deep_sleep_hold_dis();
+#ifndef AMOLED_BRICK
   gpio_hold_dis(POWER_SWITCH_PIN);
   pinMode(POWER_SWITCH_PIN, OUTPUT);
   digitalWrite(POWER_SWITCH_PIN, is_timer_wake ? LOW : HIGH);
+#endif
 
   // The presence tap is read with analogRead(), so the ADC needs configuring
   // before setupHallSensors() takes its first sample. That function sets the
@@ -2762,10 +2889,12 @@ void setup() {
   // it and let the 5V rail settle before I2S DMA starts driving the panel. On a
   // button/first boot the rail was raised early and WiFi setup already gave it
   // time to come up.
+#ifndef AMOLED_BRICK
   if (is_timer_wake) {
     digitalWrite(POWER_SWITCH_PIN, HIGH);
     delay(POWER_RAIL_SETTLE_MS);
   }
+#endif
 
   debugSend("setup: continuing normally");
 
@@ -2798,12 +2927,22 @@ void setup() {
   // authoritative assignment arriving later can still move the slot out from
   // under this line.
   char ipDisplay[64];
+#ifdef AMOLED_BRICK
+  // Still joining here, so there is no address yet; it comes with NO SLOT.
+  if (stored.slot > 0) {
+    snprintf(ipDisplay, sizeof(ipDisplay), "c%d dhcp", stored.slot);
+  } else {
+    snprintf(ipDisplay, sizeof(ipDisplay), "c? dhcp");
+  }
+#else
   formatBootIdentity(ipDisplay, sizeof(ipDisplay), stored.slot,
                      WiFi.localIP()[3]);
+#endif
   display_manager->displayDebugMessage(ipDisplay);
 
   debugPrintln(WiFi.macAddress().c_str());
 
+#ifndef AMOLED_BRICK
   if (sensorModeIsMagnets()) {
     debugPrintln("setting up hall neighbor sensors...");
     setupHallSensors();
@@ -2837,6 +2976,7 @@ void setup() {
       display_manager->displayDebugMessage("nfc task err");
     }
   }
+#endif
 
   debugPrintln("setting up udp...");
   setupUDP(); // Add UDP setup
@@ -2909,6 +3049,7 @@ void loop() {
 #endif
 
   unsigned long nfc_us = 0;
+#ifndef AMOLED_BRICK
   if (!sensorModeIsMagnets()) {
     NfcWorkerResult worker_result;
     if (slotIsResolved() && nfc_result_queue != nullptr &&
@@ -3070,6 +3211,7 @@ void loop() {
       }
     }
   }
+#endif
 
   // Accumulate per-section timing
   section_timing_accum.mqtt_us += mqtt_us;
