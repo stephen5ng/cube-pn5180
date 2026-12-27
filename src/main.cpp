@@ -7,6 +7,7 @@
 #include "letter_color.h"
 #include "wake_flicker.h"
 #include "lock_nudge.h"
+#include "pump_display.h"
 #include "panel_text.h"
 #include "name_entry_display.h"
 #include <Arduino.h>
@@ -477,6 +478,11 @@ private:
   unsigned long wake_start_time;
   bool is_waking;
   uint16_t wake_asleep_color;
+  GFXcanvas1 heat_ink{PANEL_RES_X, PANEL_RES_Y};
+  uint8_t heat_level = 0;
+  bool pump_active = false;
+  unsigned long pump_start_ms = 0;
+  uint8_t pump_strength = 0;
   bool is_lock;
   unsigned long lock_start_ms = 0;
   uint8_t lock_offset = 0;
@@ -689,6 +695,13 @@ public:
 
   void animate(unsigned long current_time) {
     static uint16_t last_letter_color = -1;
+
+    const uint8_t strength = pump_active ? pumpFlashStrength(current_time - pump_start_ms) : 0;
+    if (!strength) pump_active = false;
+    if (strength != pump_strength) {
+      pump_strength = strength;
+      if (ui_mode == UI_MODE_GAME_NORMAL && isLetter(current_message)) is_dirty = true;
+    }
 
     uint16_t awake_color = resting_letter_color;
     if (is_waking) {
@@ -914,6 +927,39 @@ public:
     // normal-mode call, entry screens are never blank or mid-animation.
     if (ui_mode != UI_MODE_GAME_NORMAL) {
       drawOrientationIndicator();
+    }
+  }
+
+  void drawHeatLetter(uint16_t vertical_position, char letter, uint16_t base) {
+    const int baseline = PANEL_RES_Y * vertical_position / 100 - 4 + lock_offset;
+    const int rest = PANEL_RES_Y - 4;
+    heat_ink.fillScreen(0);
+    heat_ink.setFont(current_font);
+    heat_ink.setTextSize(BIG_TEXT_SIZE);
+    heat_ink.setTextWrap(false);
+    heat_ink.setTextColor(1);
+    heat_ink.setCursor(BIG_COL, rest);
+    heat_ink.print(letter);
+    int16_t left, top;
+    uint16_t width, height;
+    const char text[] = {letter, 0};
+    heat_ink.getTextBounds(text, BIG_COL, rest, &left, &top, &width, &height);
+    const int liquid_top = top + height - (height * heat_level + 32) / 64;
+    const uint16_t dry = pumpMix565(base, WHITE, pump_strength);
+    const uint16_t wet = pumpMix565(0xFEE7, WHITE, pump_strength);
+    const uint16_t edge = pumpMix565(0, 0xDD28, pump_strength);
+    for (int y = top - 1; y <= top + height; ++y) {
+      for (int x = left - 1; x <= left + width; ++x) {
+        if (heat_ink.getPixel(x, y)) {
+          led_display->drawPixel(x, y + baseline - rest, y >= liquid_top ? wet : dry);
+        } else if (pump_strength) {
+          bool neighbour = false;
+          for (int dy = -1; dy <= 1 && !neighbour; ++dy)
+            for (int dx = -1; dx <= 1 && !neighbour; ++dx)
+              neighbour = heat_ink.getPixel(x + dx, y + dy);
+          if (neighbour) led_display->drawPixel(x, y + baseline - rest, edge);
+        }
+      }
     }
   }
 
@@ -1194,6 +1240,19 @@ public:
     is_dirty = true;
   }
 
+  void handleHeatLevel(const String& message) {
+    const int level = parsePumpHeight(message.c_str());
+    if (level < 0 || level == heat_level) return;
+    heat_level = level;
+    if (ui_mode == UI_MODE_GAME_NORMAL && isLetter(current_message)) is_dirty = true;
+  }
+
+  void handlePumpCredit(const String& message) {
+    if (message != "1" || ui_mode != UI_MODE_GAME_NORMAL || !isLetter(current_message)) return;
+    pump_start_ms = millis();
+    pump_active = true;
+  }
+
   void handleLockCommand(const String& message) {
     debugPrintln("locking due to /lock");
     const bool locked = message.length() > 0 && message.charAt(0) == '1';
@@ -1241,7 +1300,11 @@ public:
     if (strcmp(current_message, previous_message) != 0) {
       drawMessage(100 + percent_complete, previous_message, RED);
     }
-    drawMessage(percent_complete, current_message, messageColor(current_message));
+    if ((heat_level || pump_strength) && isLetter(current_message) && heat_ink.getBuffer()) {
+      drawHeatLetter(percent_complete, current_message[0], messageColor(current_message));
+    } else {
+      drawMessage(percent_complete, current_message, messageColor(current_message));
+    }
 
     // Draw orientation indicator only when the animation is complete, and only
     // when there is a letter to orient. The dots exist to disambiguate
@@ -1424,6 +1487,10 @@ public:
     }
 
     if (message.length() > 0) {
+      if (strcmp(current_message, message.c_str()) != 0) {
+        pump_active = false;
+        pump_strength = 0;
+      }
       setMessage(current_message, message.c_str());
       animation_start_time = millis();
       current_font = &Roboto_Mono_Bold_78;  // Restore custom font for letter mode
@@ -1959,6 +2026,8 @@ void subscribeSlotTopics() {
   mqtt_client.subscribe(mqtt_topic_cube + "/wake", [resetActivityTimer](const String& msg) { resetActivityTimer(); display_manager->handleWakeCommand(msg); });
   mqtt_client.subscribe(mqtt_topic_cube + "/flash", [resetActivityTimer](const String& msg) { resetActivityTimer(); display_manager->handleFlashCommand(msg); });
   mqtt_client.subscribe(mqtt_topic_cube + "/letter", [resetActivityTimer](const String& msg) { resetActivityTimer(); display_manager->handleLetterCommand(msg); });
+  mqtt_client.subscribe(mqtt_topic_cube + "/heat_level", [](const String& msg) { display_manager->handleHeatLevel(msg); });
+  mqtt_client.subscribe(mqtt_topic_cube + "/pump_credit", [](const String& msg) { display_manager->handlePumpCredit(msg); });
   mqtt_client.subscribe(mqtt_topic_cube + "/lock", [resetActivityTimer](const String& msg) { resetActivityTimer(); display_manager->handleLockCommand(msg); });
   // No resetActivityTimer: the topic is retained, so the broker re-sends it on
   // every reconnect, and a reset here would let a cube hold itself awake just
