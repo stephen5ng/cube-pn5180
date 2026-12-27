@@ -6,6 +6,7 @@
 #include "curtain.h"
 #include "letter_color.h"
 #include "wake_flicker.h"
+#include "lock_nudge.h"
 #include "panel_text.h"
 #include "name_entry_display.h"
 #include <Arduino.h>
@@ -68,7 +69,7 @@ void initialiseNeighbourSensor() {
 #define CYAN     0x07FF
 #define MAGENTA  0xF81F
 #define YELLOW   0xFFE0 
-// Dark enough that the yellow lock and the letter stay the foreground -- the
+// Dark enough that the letter stays the foreground -- the
 // letter still outshines either curtain by ~70x. Tuned by eye against a
 // descending glyph, not to match each other numerically: red is the lethal
 // one, so it reads brighter than green.
@@ -477,10 +478,12 @@ private:
   bool is_waking;
   uint16_t wake_asleep_color;
   bool is_lock;
+  unsigned long lock_start_ms = 0;
+  uint8_t lock_offset = 0;
   Curtain curtain;
   uint8_t percent_complete;
   uint16_t current_letter_color;
-  // The player colour in 2P, LETTER_COLOR otherwise; highlight and lock override it.
+  // The player colour in 2P, LETTER_COLOR otherwise; highlights override it.
   uint16_t resting_letter_color = LETTER_COLOR;
   BorderTransition border;
   // The panel rail is up AND the DMA engine is running. Both go together:
@@ -697,8 +700,14 @@ public:
       }
     }
     current_letter_color = current_time < highlight_end_time ? HIGHLIGHT_LETTER_COLOR : awake_color;
-    if (is_lock) {
-      current_letter_color = YELLOW;
+    // One eased two-pixel nudge every 667 ms, quantized to panel rows.
+    uint8_t offset = 0;
+    if (is_lock && ui_mode == UI_MODE_GAME_NORMAL && isLetter(current_message)) {
+      offset = lockNudgeOffset(current_time - lock_start_ms);
+    }
+    if (offset != lock_offset) {
+      lock_offset = offset;
+      is_dirty = true;
     }
     if (last_letter_color != current_letter_color) {
       last_letter_color = current_letter_color;
@@ -920,7 +929,7 @@ public:
     led_display->setFont(current_font);
     led_display->setTextSize(BIG_TEXT_SIZE);
     led_display->setTextWrap(true);  // entry screens turn it off
-    led_display->setCursor(BIG_COL, row-4);
+    led_display->setCursor(BIG_COL, row - 4 + lock_offset);
     led_display->print(letter);
   }
 
@@ -955,7 +964,7 @@ public:
     drawLetter(vertical_position, message[0], color);
   }
 
-  // GAME OVER is red whatever the letters are wearing: the lock colour and the
+  // GAME OVER is red whatever the letters are wearing: the
   // highlight belong to a tile in play, and the round is over.
   uint16_t messageColor(const char* message) const {
     return isWords(message) ? RED : current_letter_color;
@@ -1187,7 +1196,10 @@ public:
 
   void handleLockCommand(const String& message) {
     debugPrintln("locking due to /lock");
-    is_lock = message.length() > 0 && message.charAt(0) == '1';
+    const bool locked = message.length() > 0 && message.charAt(0) == '1';
+    if (locked && !is_lock) lock_start_ms = millis();
+    is_lock = locked;
+    if (!locked) lock_offset = 0;
     Serial.println(is_lock);
     Serial.println(message);
     is_dirty = true;
