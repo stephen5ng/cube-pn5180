@@ -6,6 +6,7 @@
 #include "curtain.h"
 #include "letter_color.h"
 #include "wake_flicker.h"
+#include "lock_nudge.h"
 #include "panel_text.h"
 #include "name_entry_display.h"
 #include <Arduino.h>
@@ -701,10 +702,8 @@ public:
     current_letter_color = current_time < highlight_end_time ? HIGHLIGHT_LETTER_COLOR : awake_color;
     // One eased two-pixel nudge every 667 ms, quantized to panel rows.
     uint8_t offset = 0;
-    if (is_lock) {
-      const unsigned long phase = (current_time - lock_start_ms) % 667;
-      const unsigned long edge = min(phase, 667UL - phase);
-      offset = edge < 112 ? 0 : edge < 223 ? 1 : 2;
+    if (is_lock && ui_mode == UI_MODE_GAME_NORMAL && isLetter(current_message)) {
+      offset = lockNudgeOffset(current_time - lock_start_ms);
     }
     if (offset != lock_offset) {
       lock_offset = offset;
